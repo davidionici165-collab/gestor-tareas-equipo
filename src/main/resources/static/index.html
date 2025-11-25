@@ -1,0 +1,319 @@
+// ...existing code...
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gestor de Tareas Colaborativo</title>
+    <!-- Incluye Tailwind CSS para estilos modernos y responsivos -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Configuración de fuentes y tema de Tailwind -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    },
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Estilos personalizados para la estética */
+        body {
+            background-color: #f7f9fc;
+            font-family: 'Inter', sans-serif;
+        }
+        .task-card {
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+            transition: transform 0.2s;
+        }
+        .task-card:hover {
+            transform: translateY(-2px);
+        }
+        .completed-text {
+            text-decoration: line-through;
+            color: #6b7280;
+        }
+        /* Animación de carga */
+        .spinner {
+            border-top-color: #3b82f6;
+            -webkit-animation: spin 1s ease-in-out infinite;
+            animation: spin 1s ease-in-out infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="p-4 sm:p-8">
+
+    <div class="max-w-xl mx-auto bg-white rounded-xl task-card p-6 sm:p-8">
+        <h1 class="text-3xl font-bold text-center mb-6 text-gray-800">📋 Gestor de Tareas en Tiempo Real</h1>
+        <p class="text-sm text-center text-gray-500 mb-4">
+            Los cambios se sincronizan en tiempo real con Firestore. <br/>
+            Tu ID de usuario para colaboración: <span id="userIdDisplay" class="font-mono text-xs bg-gray-100 p-1 rounded-md">Cargando...</span>
+        </p>
+
+        <!-- Formulario para agregar tarea -->
+        <form id="taskForm" class="flex flex-col sm:flex-row gap-3 mb-8">
+            <input type="text" id="taskInput" placeholder="Escribe una nueva tarea..." required
+                   class="flex-grow p-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 transition duration-150">
+            <button type="submit" id="addTaskButton" disabled
+                    class="bg-blue-600 text-white p-3 rounded-lg font-semibold hover:bg-blue-700 transition duration-150 shadow-md disabled:bg-blue-300">
+                Agregar Tarea
+            </button>
+        </form>
+
+        <!-- Contenedor de la lista de tareas -->
+        <div id="taskList" class="space-y-4">
+            <!-- Indicador de carga -->
+            <div id="loadingIndicator" class="flex justify-center items-center p-8">
+                <div class="spinner w-8 h-8 rounded-full border-4 border-gray-200"></div>
+                <span class="ml-3 text-gray-500">Cargando tareas...</span>
+            </div>
+            <!-- Mensaje si no hay tareas -->
+            <p id="noTasksMessage" class="text-center text-gray-400 italic hidden p-4">
+                ¡Parece que no hay tareas! Agrega una para empezar.
+            </p>
+
+            <!-- Contenedor solo para los items (no se limpia el spinner/noTasks) -->
+            <div id="tasksContainer" class="space-y-4"></div>
+        </div>
+
+        <!-- Mensaje de error (oculto por defecto) -->
+        <div id="errorMessage" class="hidden mt-6 p-3 bg-red-100 border border-red-400 text-red-700 rounded-lg" role="alert">
+            <p class="font-bold">Error:</p>
+            <p id="errorText"></p>
+        </div>
+    </div>
+
+    <!-- Firebase Imports -->
+    <script type="module">
+        import { initializeApp, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, addDoc, updateDoc, deleteDoc, onSnapshot, collection, query, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Ver detalles en consola (opcional)
+        setLogLevel && setLogLevel('debug');
+
+        // --- Configuración y Inicialización de Firebase ---
+        // Si tu entorno inyecta __firebase_config como JSON-string, se usará.
+        // Si no está presente, reemplaza los valores placeholder por los de tu proyecto Firebase.
+        const firebaseConfig = (typeof __firebase_config !== 'undefined' && __firebase_config)
+            ? JSON.parse(__firebase_config)
+            : {
+                apiKey: "TU_API_KEY",
+                authDomain: "TU_PROYECTO.firebaseapp.com",
+                projectId: "TU_PROJECT_ID",
+                storageBucket: "TU_BUCKET.appspot.com",
+                messagingSenderId: "SENDER_ID",
+                appId: "APP_ID"
+            };
+
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+
+        let app, db, auth;
+        let userId = null;
+        let isAuthReady = false;
+
+        const loadingIndicator = document.getElementById('loadingIndicator');
+        const noTasksMessage = document.getElementById('noTasksMessage');
+        const taskList = document.getElementById('taskList');
+        const tasksContainer = document.getElementById('tasksContainer');
+        const taskForm = document.getElementById('taskForm');
+        const taskInput = document.getElementById('taskInput');
+        const addTaskButton = document.getElementById('addTaskButton');
+        const userIdDisplay = document.getElementById('userIdDisplay');
+        const errorMessageDiv = document.getElementById('errorMessage');
+        const errorText = document.getElementById('errorText');
+
+        function displayError(message) {
+            errorText.textContent = message;
+            errorMessageDiv.classList.remove('hidden');
+            setTimeout(() => {
+                errorMessageDiv.classList.add('hidden');
+            }, 5000);
+        }
+
+        // Inicializa Firebase y realiza la autenticación
+        async function initializeFirebase() {
+            try {
+                // Validación básica del config para evitar inicializaciones con placeholders
+                if (!firebaseConfig || !firebaseConfig.projectId || firebaseConfig.projectId.startsWith('TU_')) {
+                    throw new Error("La configuración de Firebase parece incompleta. Reemplaza los valores de firebaseConfig con los de tu proyecto.");
+                }
+
+                app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+
+                // Esperar a que el estado de autenticación cambie
+                onAuthStateChanged(auth, async (user) => {
+                    if (user) {
+                        userId = user.uid;
+                        userIdDisplay.textContent = userId;
+                        isAuthReady = true;
+                        addTaskButton.disabled = false;
+                        listenToTasks();
+                    } else {
+                        // Intentar autenticación con token personalizado si está disponible
+                        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                            await signInWithCustomToken(auth, __initial_auth_token);
+                        } else {
+                            // Si no hay token, iniciar sesión anónimamente
+                            await signInAnonymously(auth);
+                        }
+                    }
+                });
+
+            } catch (error) {
+                console.error("Error al inicializar o autenticar Firebase:", error);
+                displayError("Fallo al inicializar Firebase: " + error.message);
+                loadingIndicator.classList.add('hidden');
+            }
+        }
+
+        // --- Funciones de Firestore (CRUD) ---
+
+        // Ruta de la colección: /artifacts/{appId}/public/data/todos
+        const getTasksCollectionRef = () => {
+            return collection(db, `artifacts/${appId}/public/data/todos`);
+        };
+
+        // Escucha en tiempo real a la colección de tareas
+        function listenToTasks() {
+            if (!isAuthReady) return;
+
+            const q = query(getTasksCollectionRef());
+
+            // onSnapshot proporciona una actualización en tiempo real
+            onSnapshot(q, (snapshot) => {
+                const tasks = [];
+                snapshot.forEach((d) => {
+                    tasks.push({ id: d.id, ...d.data() });
+                });
+
+                // Ordenar tareas: incompletas primero, luego por marca de tiempo de creación
+                tasks.sort((a, b) => {
+                    if (a.completed !== b.completed) {
+                        return a.completed ? 1 : -1; // Incompletas (false) van antes que completadas (true)
+                    }
+                    const timestampA = a.createdAt?.toMillis?.() || 0;
+                    const timestampB = b.createdAt?.toMillis?.() || 0;
+                    return timestampA - timestampB;
+                });
+
+                renderTasks(tasks);
+                loadingIndicator.classList.add('hidden');
+                noTasksMessage.classList.toggle('hidden', tasks.length > 0);
+
+            }, (error) => {
+                console.error("Error al escuchar las tareas:", error);
+                displayError("Error al sincronizar datos: " + error.message);
+                loadingIndicator.classList.add('hidden');
+            });
+        }
+
+        // Agrega una nueva tarea a Firestore
+        async function addTask(text) {
+            if (!isAuthReady || !userId) return displayError("Usuario no autenticado.");
+            try {
+                await addDoc(getTasksCollectionRef(), {
+                    text: text,
+                    completed: false,
+                    createdAt: serverTimestamp(),
+                    ownerId: userId // Registrar quién creó la tarea
+                });
+                taskInput.value = ''; // Limpiar el input
+            } catch (error) {
+                console.error("Error al agregar tarea:", error);
+                displayError("No se pudo agregar la tarea: " + error.message);
+            }
+        }
+
+        // Actualiza el estado 'completed' de una tarea con el valor nuevo
+        async function toggleTaskCompletion(id, newStatus) {
+            if (!isAuthReady) return;
+            try {
+                const docRef = doc(db, `artifacts/${appId}/public/data/todos`, id);
+                await updateDoc(docRef, {
+                    completed: newStatus
+                });
+            } catch (error) {
+                console.error("Error al actualizar tarea:", error);
+                displayError("No se pudo actualizar el estado: " + error.message);
+            }
+        }
+
+        // Elimina una tarea
+        async function deleteTask(id) {
+            if (!isAuthReady) return;
+            try {
+                const docRef = doc(db, `artifacts/${appId}/public/data/todos`, id);
+                await deleteDoc(docRef);
+            } catch (error) {
+                console.error("Error al eliminar tarea:", error);
+                displayError("No se pudo eliminar la tarea: " + error.message);
+            }
+        }
+
+        // --- Lógica de Renderizado y Eventos ---
+
+        // Dibuja el listado de tareas en el DOM (solo actualiza tasksContainer)
+        function renderTasks(tasks) {
+            tasksContainer.innerHTML = ''; // Limpiar solo los items
+
+            tasks.forEach(task => {
+                const taskElement = document.createElement('div');
+                taskElement.className = `flex items-center justify-between p-4 rounded-lg task-card transition-all ${task.completed ? 'bg-green-50 border-l-4 border-green-500' : 'bg-white border-l-4 border-gray-200'}`;
+
+                // Contenido de la tarea (checkbox y texto)
+                const contentDiv = document.createElement('div');
+                contentDiv.className = 'flex items-center flex-grow min-w-0';
+
+                const checkbox = document.createElement('input');
+                checkbox.type = 'checkbox';
+                checkbox.checked = !!task.completed;
+                checkbox.className = 'form-checkbox h-5 w-5 text-blue-600 rounded mr-4 cursor-pointer focus:ring-blue-500';
+                checkbox.addEventListener('change', () => toggleTaskCompletion(task.id, checkbox.checked));
+
+                const textSpan = document.createElement('span');
+                textSpan.className = `text-gray-800 break-words ${task.completed ? 'completed-text' : ''}`;
+                textSpan.textContent = task.text || '';
+                textSpan.title = task.text || '';
+
+                contentDiv.appendChild(checkbox);
+                contentDiv.appendChild(textSpan);
+
+                // Botón de eliminar
+                const deleteButton = document.createElement('button');
+                deleteButton.innerHTML = `<svg class="w-5 h-5 text-red-500 hover:text-red-700 transition" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>`;
+                deleteButton.className = 'p-1 ml-4 flex-shrink-0';
+                deleteButton.title = 'Eliminar Tarea';
+                deleteButton.addEventListener('click', () => {
+                    // Confirmación sencilla antes de borrar
+                    if (confirm('¿Eliminar esta tarea?')) {
+                        deleteTask(task.id);
+                    }
+                });
+
+                taskElement.appendChild(contentDiv);
+                taskElement.appendChild(deleteButton);
+
+                tasksContainer.appendChild(taskElement);
+            });
+        }
+
+        // Listener para agregar tarea
+        taskForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const text = taskInput.value.trim();
+            if (text) {
+                addTask(text);
+            }
+        });
+
+        // Iniciar la aplicación

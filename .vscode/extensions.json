@@ -1,0 +1,8 @@
+{
+    // Lista de extensiones recomendadas para este proyecto
+    "recommendations": [
+        "vscjava.vscode-java-pack",         // Paquete principal de Java
+        "vscjava.vscode-spring-boot-extension-pack", // Paquete principal de Spring Boot
+        "vscjava.vscode-gradle"            // Herramientas de Gradle
+    ]
+}

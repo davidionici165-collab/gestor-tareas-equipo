@@ -1,0 +1,49 @@
+plugins {
+    id 'java'
+    // 💡 Usa Spring Boot 3.2.0. Requiere Gradle 7.x/8.x y JDK 17+.
+    id 'org.springframework.boot' version '3.3.0' // <-- CORREGIDO
+    id 'io.spring.dependency-management' version '1.1.5'
+}
+
+group = 'com.ejemplo'
+version = '0.0.1-SNAPSHOT'
+
+// =========================================================================
+// ⚠️ CORRECCIÓN DE JAVA: Usar JDK 21 (Recomendado) si lo instalaste.
+// Si instalaste JDK 17, usa 'JavaVersion.VERSION_17'.
+java {
+    // Definimos la versión de Java que usará el compilador.
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+}
+// =========================================================================
+
+repositories {
+    // mavenCentral es la fuente principal para la mayoría de las dependencias
+    mavenCentral()
+}
+
+dependencies {
+    // Starter básico para aplicaciones web (APIs, controladores REST)
+    implementation 'org.springframework.boot:spring-boot-starter-web'
+    
+    // Dependencia de prueba
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    // Añadir JUnit Jupiter para pruebas modernas (práctica recomendada)
+    testImplementation 'org.junit.jupiter:junit-jupiter-api'
+    testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine'
+}
+
+// Configuración de la tarea de pruebas para usar JUnit 5 (JUnit Jupiter)
+tasks.named('test') {
+    useJUnitPlatform()
+}
+
+tasks.named('bootJar') {
+    archiveFileName = "${project.name}-${version}.jar"
+}
+
+task cleanBuild(type: Delete) {
+    delete 'build'
+    description = 'Limpia la carpeta de build completamente.'
+}

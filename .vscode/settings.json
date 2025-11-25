@@ -1,0 +1,10 @@
+{
+    // Indica a VS Code que use el envoltorio de Gradle para la compilación
+    "java.project.build.tool": "gradle",
+    // Configura la ruta para el envoltorio de Gradle (gradlew)
+    "java.import.gradle.wrapper": true,
+    // Permite que VS Code ejecute tareas de forma automática al inicio
+    "task.allowAutomaticTasks": "on",
+    // Ajustes para el editor de HTML/JS (tu gestor de tareas)
+    "editor.defaultFormatter": "esbenp.prettier-vscode"
+}
